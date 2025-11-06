@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Phaser Skin Game</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { margin:0; font-family: Arial, sans-serif; background:#111; color:#eee; }
+    #game-container{ width:100%; height:100vh; display:block; }
+    .ui-panel { position: absolute; z-index: 1000; left:10px; top:10px; background: rgba(0,0,0,0.6); padding:10px; border-radius:8px; }
+    .btn{ display:block; margin:6px 0; padding:8px 12px; background:#2b2b2b; color:#fff; border:none; border-radius:6px; cursor:pointer; }
+    input{ display:block; margin:6px 0; padding:8px; width:200px; border-radius:6px; border:1px solid #333; background:#111; color:#fff; }
+    #status { margin-top:6px; color:#9f9; }
+  </style>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- Simple UI overlay for auth/settings -->
+  <div id="ui" class="ui-panel">
+    <div id="auth-form">
+      <input id="email" placeholder="Email" />
+      <input id="password" placeholder="Password" type="password" />
+      <button id="btn-signup" class="btn">Sign Up</button>
+      <button id="btn-login" class="btn">Log In</button>
+      <div id="status">Not logged</div>
+    </div>
+    <div id="menu-buttons" style="display:none">
+      <button id="btn-play" class="btn">Play</button>
+      <button id="btn-skins" class="btn">Skins</button>
+      <button id="btn-logout" class="btn">Log out</button>
+    </div>
+  </div>
+
+  <!-- Phaser 3 CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+
+  <!-- Firebase SDKs (Auth + Firestore + App) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+  <!-- Your firebase config (create this file next) -->
+  <script src="firebase-config.js"></script>
+
+  <!-- Main game code -->
+  <script src="main.js"></script>
+</body>
+</html>
+// firebase-config.js
+// Получите конфиг в Firebase Console -> Project settings -> Add web app
+const firebaseConfig = {
+  apiKey: "ВАШ_API_KEY",
+  authDomain: "ВАШ_PROJECT.firebaseapp.com",
+  projectId: "ВАШ_PROJECT",
+  storageBucket: "ВАШ_PROJECT.appspot.com",
+  messagingSenderId: "SENDER_ID",
+  appId: "APP_ID"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+// main.js
+const WIDTH = 800, HEIGHT = 600;
+
+class BootScene extends Phaser.Scene {
+  constructor(){ super('Boot'); }
+  preload(){
+    // тут можно загрузить изображения, но для простоты используем графику в коде
+  }
+  create(){ this.scene.start('Menu'); }
+}
+
+class MenuScene extends Phaser.Scene {
+  constructor(){ super('Menu'); }
+  create(){
+    this.add.text(WIDTH/2, 100, 'Моя Игра', { fontSize:'48px', color:'#fff' }).setOrigin(0.5);
+    const play = this.add.text(WIDTH/2, 200, 'Play', { fontSize:'28px', color:'#0f0' }).setOrigin(0.5).setInteractive();
+    play.on('pointerdown', ()=> this.scene.start('Game'));
+
+    const skins = this.add.text(WIDTH/2, 260, 'Skins', { fontSize:'28px', color:'#ff0' }).setOrigin(0.5).setInteractive();
+    skins.on('pointerdown', ()=> this.scene.start('Skins'));
+
+    this.add.text(WIDTH/2, 340, 'Login через верхнюю панель', { fontSize:'16px', color:'#aaa' }).setOrigin(0.5);
+  }
+}
+
+class SkinsScene extends Phaser.Scene {
+  constructor(){ super('Skins'); }
+  create(){
+    this.add.text(WIDTH/2, 50, 'Выбери скин', {fontSize:'32px'}).setOrigin(0.5);
+
+    // 3 варианта: red, green, blue
+    const colors = ['0xff0000','0x00ff00','0x0077ff'];
+    colors.forEach((col,i)=>{
+      const x = 200 + i*180;
+      const rect = this.add.rectangle(x, 200, 100, 100, col).setStrokeStyle(2,0xffffff).setInteractive();
+      rect.on('pointerdown', ()=> {
+        saveSkin(i); // сохраняем в Firestore и локально
+        this.showSaved(i);
+      });
+    });
+
+    this.statusText = this.add.text(WIDTH/2, 400, '', {fontSize:'20px'}).setOrigin(0.5);
+    // show current
+    getCurrentSkin().then(idx => this.showSaved(idx));
+    const back = this.add.text(50, 550, 'Back', {fontSize:'20px', color:'#fff'}).setInteractive();
+    back.on('pointerdown', ()=> this.scene.start('Menu'));
+  }
+  showSaved(idx){
+    this.statusText.setText('Выбран скин #' + idx);
+  }
+}
+
+class GameScene extends Phaser.Scene {
+  constructor(){ super('Game'); }
+  create(){
+    // простая сцена: игрок — квадрат, меняет цвет в зависимости от скина
+    this.add.text(10,10,'Нажми стрелки для движения', {fontSize:'14px'});
+    this.player = this.add.rectangle(WIDTH/2, HEIGHT/2, 40, 40, 0xffffff);
+    this.cursors = this.input.keyboard.createCursorKeys();
+
+    getCurrentSkin().then(idx => {
+      const colors = [0xff0000,0x00ff00,0x0077ff];
+      this.player.fillColor = colors[idx] || 0xffffff;
+    });
+  }
+  update(){
+    const speed = 200;
+    if(this.cursors.left.isDown) this.player.x -= 4;
+    if(this.cursors.right.isDown) this.player.x += 4;
+    if(this.cursors.up.isDown) this.player.y -= 4;
+    if(this.cursors.down.isDown) this.player.y += 4;
+  }
+}
+
+// Helpers: auth UI integration
+const ui = {
+  email: document.getElementById('email'),
+  pass: document.getElementById('password'),
+  btnLogin: document.getElementById('btn-login'),
+  btnSignup: document.getElementById('btn-signup'),
+  status: document.getElementById('status'),
+  menuButtons: document.getElementById('menu-buttons'),
+  authForm: document.getElementById('auth-form'),
+  btnPlay: document.getElementById('btn-play'),
+  btnSkins: document.getElementById('btn-skins'),
+  btnLogout: document.getElementById('btn-logout')
+};
+
+ui.btnSignup.onclick = async () => {
+  try{
+    const userCred = await auth.createUserWithEmailAndPassword(ui.email.value, ui.pass.value);
+    ui.status.textContent = 'Signed up: ' + userCred.user.email;
+    showMenuFor(userCred.user);
+  }catch(e){ ui.status.textContent = 'Error: ' + e.message; }
+};
+
+ui.btnLogin.onclick = async () => {
+  try{
+    const userCred = await auth.signInWithEmailAndPassword(ui.email.value, ui.pass.value);
+    ui.status.textContent = 'Logged in: ' + userCred.user.email;
+    showMenuFor(userCred.user);
+  }catch(e){ ui.status.textContent = 'Error: ' + e.message; }
+};
+
+ui.btnLogout.onclick = async () => {
+  await auth.signOut();
+  ui.status.textContent = 'Not logged';
+  ui.authForm.style.display = '';
+  ui.menuButtons.style.display = 'none';
+};
+
+ui.btnPlay.onclick = ()=> game.scene.start('Game');
+ui.btnSkins.onclick = ()=> game.scene.start('Skins');
+
+// auth state listener
+auth.onAuthStateChanged(user => {
+  if(user) {
+    showMenuFor(user);
+  } else {
+    ui.status.textContent = 'Not logged';
+    ui.authForm.style.display = '';
+    ui.menuButtons.style.display = 'none';
+  }
+});
+
+function showMenuFor(user){
+  ui.authForm.style.display = 'none';
+  ui.menuButtons.style.display = '';
+}
+
+// Save skin to Firestore under collection "users" doc = uid {skin: idx}
+async function saveSkin(idx){
+  const user = auth.currentUser;
+  if(!user){ alert('Пожалуйста, войдите, чтобы сохранять скин'); return; }
+  await db.collection('users').doc(user.uid).set({ skin: idx }, { merge: true });
+  localStorage.setItem('local_skin', idx);
+  alert('Skin saved');
+}
+
+// Get current skin: prefer Firestore if logged in, else localStorage, else 0
+async function getCurrentSkin(){
+  const user = auth.currentUser;
+  if(user){
+    const doc = await db.collection('users').doc(user.uid).get();
+    if(doc.exists && doc.data().skin !== undefined) return doc.data().skin;
+  }
+  const local = localStorage.getItem('local_skin');
+  if(local !== null) return parseInt(local,10);
+  return 0;
+}
+
+// Phaser game init
+const config = {
+  type: Phaser.AUTO,
+  width: WIDTH,
+  height: HEIGHT,
+  parent: 'game-container',
+  backgroundColor: '#1a1a1a',
+  scene: [BootScene, MenuScene, SkinsScene, GameScene]
+};
+const game = new Phaser.Game(config);
